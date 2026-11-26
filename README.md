@@ -11,6 +11,7 @@ Eight Mile Sans is a modified version of [Outfit](https://github.com/Outfitio/Ou
 - **Weight compensation.** Lowercase strokes are pulled back about 5%, so they don't come out heavier than the capitals after the stretch.
 - **Looser spacing.** 7 units are added to every side bearing, for better readability at small sizes.
 - **Azerbaijani support.** Adds ə (U+0259) and Ə (U+018F).
+- **Russian support.** Adds the full Russian Cyrillic alphabet (А–Я, а–я, Ё, ё) and №. Letters that look like Latin ones (А, В, Е, К, М, Н, О, Р, С, Т, Х, а, е, о, р, с, у, х) reuse the Latin glyphs. The rest are built from the font's own stems, bowls and diagonals, so they match every weight. Cyrillic е and ё follow `ss01` like Latin e.
 - **Outfit's own wordmark ligatures removed.** Typing "outfit" no longer swaps in a logo ligature.
 
 The other OpenType features are unchanged: `ss01` (alternate e, g, k, m, n, t, 1, &), `tnum`, `frac`, `dlig` and `liga`.
@@ -20,7 +21,7 @@ The other OpenType features are unchanged: `ss01` (alternate e, g, k, m, n, t, 1
 - `variable/EightMileSans[wght].ttf`: one file covering all weights (desktop or app).
 - `ttf/`: nine static weights, Thin to Black (desktop install).
 - `webfonts/`: WOFF2 versions for the web.
-- `source/`: the Glyphs source and the script that derives it from Outfit, for refining later in Glyphs or Glyphs Mini.
+- `source/`: the Glyphs source, the script that derives it from Outfit (`make_ems.py`) and the script that adds the Cyrillic (`add_cyrillic.py`), for refining later in Glyphs or Glyphs Mini.
 
 ## Web usage
 
@@ -39,13 +40,27 @@ body { font-family: "Eight Mile Sans", system-ui, sans-serif; }
 ## Rebuilding
 
 ```sh
-pip install fontmake glyphsLib
+pip install fontmake glyphsLib brotli
 python3 source/make_ems.py path/to/Outfit.glyphs source/EightMileSans.glyphs
+python3 source/add_cyrillic.py source/EightMileSans.glyphs source/EightMileSans.glyphs
+
+# variable font, then the nine static weights
 fontmake -g source/EightMileSans.glyphs -o variable --filter DecomposeTransformedComponentsFilter
+mv variable_ttf/EightMileSans-VF.ttf "variable/EightMileSans[wght].ttf"
+fontmake -g source/EightMileSans.glyphs -o ttf -i --filter DecomposeTransformedComponentsFilter --output-dir ttf
+
+# web fonts
+for f in ttf/*.ttf "variable/EightMileSans[wght].ttf"; do
+  fonttools ttLib.woff2 compress -o "webfonts/$(basename "${f%.ttf}").woff2" "$f"
+done
 ```
+
+`add_cyrillic.py` can be run again at any time. It replaces the Cyrillic glyphs it made before, so after a change to the Latin, run it again and the Cyrillic follows. That also means it overwrites hand edits to those glyphs: once someone starts refining the Cyrillic in Glyphs, stop running it, or take the edited letters out of its `RECIPES` list.
 
 ## Known first-pass limits
 
 - The capital Ə is generated from the lowercase e and should get a hand-drawn pass.
+- The Cyrillic is generated too. It reads well from Thin to Black, but the built letters (Б Д Ж З Л У Ф Ц Ч Ш Щ Ъ Ы Ь Э Ю Я and their lowercase) should get a type designer's review. The lowercase б and м in particular are simple first takes.
+- Cyrillic kerning reuses the Latin kerning classes of the matching shapes (Г kerns like T, У like Y, rounds like O). There are no pairs made just for Cyrillic.
 - Kerning is inherited from Outfit and hasn't been retuned for the new spacing.
 - No italics.
