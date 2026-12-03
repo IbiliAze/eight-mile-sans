@@ -113,6 +113,54 @@ def hwidth(perp, dx, dy):
     return perp * math.hypot(dx, dy) / dy
 
 
+def bez(p, t):
+    """Point at t on the cubic with the four control points p."""
+    a, b, c, d = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3
+    return tuple(a * p[0][i] + b * p[1][i] + c * p[2][i] + d * p[3][i] for i in (0, 1))
+
+
+def split(p, t):
+    """The cubic p cut at t, as two sets of control points."""
+    mix = lambda a, b: (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+    ab, bc, cd = mix(p[0], p[1]), mix(p[1], p[2]), mix(p[2], p[3])
+    abc, bcd = mix(ab, bc), mix(bc, cd)
+    m = mix(abc, bcd)
+    return [p[0], ab, abc, m], [m, bcd, cd, p[3]]
+
+
+def meet(p, q, steps=200):
+    """(t, u) where the cubics p and q cross: found on their chords, then
+    refined by Newton's method."""
+    def crossing(a, b, c, d):
+        den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+        if den == 0:
+            return None
+        s = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+        r = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+        return (s, r) if 0 <= s <= 1 and 0 <= r <= 1 else None
+
+    ps = [bez(p, i / steps) for i in range(steps + 1)]
+    qs = [bez(q, i / steps) for i in range(steps + 1)]
+    found = []
+    for i in range(steps):
+        for j in range(steps):
+            hit = crossing(ps[i], ps[i + 1], qs[j], qs[j + 1])
+            if hit:
+                found.append(((i + hit[0]) / steps, (j + hit[1]) / steps))
+    if not found:
+        sys.exit('curves do not cross')
+    t, u = found[0]
+    for _ in range(8):
+        a, b, h = bez(p, t), bez(q, u), 1e-6
+        da = [(bez(p, t + h)[i] - a[i]) / h for i in (0, 1)]
+        db = [(bez(q, u + h)[i] - b[i]) / h for i in (0, 1)]
+        fx, fy = a[0] - b[0], a[1] - b[1]
+        det = -da[0] * db[1] + db[0] * da[1]
+        t -= (-fx * db[1] + db[0] * fy) / det
+        u -= (da[0] * fy - da[1] * fx) / det
+    return t, u
+
+
 def ellipse(cx, cy, rx, ry, k):
     on = lambda x, y: [x, y, C_, True]
     off = lambda x, y: [x, y, O_, False]
@@ -652,14 +700,55 @@ def ia_lc(m, cap, lc):
 
 # --- б
 
+# The ascender is o's own bowl and one sweep out of its left side that turns
+# into a flat arm, cut square on the right. It is drawn as a single outline.
+# Positions across are fractions of the bowl's width, from its left.
+BE = dict(
+    end=0.91,                            # where the arm is cut
+    arm=0.92,                            # arm thickness, of o's top stroke ...
+    gap=0.70,                            # ... but no more than this of the room above the bowl
+    outer=(0.64, 0.60, 0.62),            # outer sweep: turns flat at, arm handle, side handle
+    inner=(0.64, 0.58, 0.60),            # inner sweep: the same three, about the same centre
+)
+
+
 def be_lc(m, cap, lc):
     S, R = lc, lc.ring
-    o = contours('o', m.id)
-    ox0, oy0, ox1, oy1 = bounds(o)
-    v = min(S.V, R.tv - 2)               # stem must stay inside the bowl's side
-    return G(o + [rect(ox0, R.cy, ox0 + v, S.asc),
-                  rect(ox0, S.asc - S.Hb, ox1 - 0.12 * (ox1 - ox0), S.asc)],
-             width=layer('o', m.id).width)
+    bowl, counter = contours('o', m.id)
+    # o's outline runs right, top, left, bottom: on-curve nodes 2, 5, 8, 11
+    top, left = bowl[5][:2], bowl[8][:2]
+    x0, y0 = left
+    _, _, x1, oy1 = bounds([bowl])
+    yt = bounds(contours('b', m.id))[3]  # ascender height, with b's overshoot
+    v = min(S.V, R.tv - 2)               # stroke must stay inside the bowl's side
+    yi = yt - min(BE['arm'] * R.th, BE['gap'] * (yt - oy1))
+    across = lambda f: x0 + f * (x1 - x0)
+    xt = across(BE['end'])
+
+    def sweep(xs, ye, turn, ha, hs):
+        """From (xs, y0), going up, to flat at height ye."""
+        xm = across(turn)
+        return [(xs, y0), (xs, y0 + hs * (ye - y0)), (xm - ha * (xm - xs), ye), (xm, ye)]
+
+    outer = sweep(x0, yt, *BE['outer'])
+    inner = sweep(x0 + v, yi, *BE['inner'])
+
+    # the inner sweep leaves the bowl somewhere on its upper left quarter
+    quarter = [tuple(top), tuple(bowl[6][:2]), tuple(bowl[7][:2]), tuple(left)]
+    t, u = meet(quarter, inner)
+    to_cross = split(quarter, t)[0]
+    from_cross = split(inner, u)[1]
+
+    off = lambda p: [p[0], p[1], O_, False]
+    outline = (
+        bowl[:6]
+        + [off(to_cross[1]), off(to_cross[2]), [*to_cross[3], C_, False]]
+        + [off(from_cross[1]), off(from_cross[2]), [*from_cross[3], C_, True]]
+        + [[xt, yi, L_, False], [xt, yt, L_, False], [*outer[3], L_, True]]
+        + [off(outer[2]), off(outer[1]), [x0, y0, C_, True]]
+        + bowl[9:]
+    )
+    return G([outline, counter], width=layer('o', m.id).width)
 
 
 RECIPES = [
@@ -699,7 +788,8 @@ RECIPES = [
     ('Ia-cy', '042F', None, 'H', ia_cap),
 
     ('a-cy', '0430', 'o', None, comp('a')),
-    ('be-cy', '0431', 'o', 'o', be_lc),
+    # б kerns like h on the left: its ascender must not tuck under Т Г У as o does
+    ('be-cy', '0431', 'h', 'o', be_lc),
     ('ve-cy', '0432', 'n', None, ve_lc),
     ('ge-cy', '0433', 'n', None, lambda m, c, l: ge_lc(l)),
     ('de-cy', '0434', None, None, lambda m, c, l: de(l)),
